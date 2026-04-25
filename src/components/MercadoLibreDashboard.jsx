@@ -60,15 +60,29 @@ export const MercadoLibreDashboard = () => {
     };
   };
 
-  const mapToUi = (s) => ({
-    id: s.id,
-    _sku: s.sku,
-    status: s.status,
-    _units: s.quantity,
-    _price: s.sale_price,
-    currency: s.currency,
-    _full_date: s.order_date
-  });
+  const mapToUi = (s) => {
+    const isMxn = s.currency === 'MXN';
+    const rate = isMxn ? 1/17.5 : 1;
+    const price = s.sale_price || 0;
+    const units = s.quantity || 1;
+    const totalUsd = price * units * rate;
+    const isRefundOrCancel = s.status && (s.status.includes('Refunded') || s.status.includes('Return') || s.status.includes('Cancel'));
+    
+    return {
+      id: s.id,
+      _orderId: s.id,
+      _sku: s.sku,
+      status: s.status,
+      Status: s.status || 'Unknown',
+      _units: units,
+      _price: price,
+      currency: s.currency,
+      _full_date: s.order_date,
+      _date: s.order_date ? String(s.order_date).substring(0, 10) : 'N/A',
+      _exactLossUSD: isRefundOrCancel ? totalUsd : 0,
+      _totalUSD: totalUsd
+    };
+  };
 
   const handleDataProcessed = async (processedData) => {
     setData(processedData);

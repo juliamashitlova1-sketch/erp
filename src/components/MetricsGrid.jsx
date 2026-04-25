@@ -35,31 +35,31 @@ export const MetricsGrid = ({ metrics }) => {
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8 w-full">
       <Card
         title="有效销售额 (USD/MXN)"
-        value={`$${metrics.totalValidUSD.toLocaleString()}`}
-        subTitle={`MXN: ${metrics.totalValidMXN.toLocaleString()}`}
+        value={`$${(metrics.totalRevenueUSD || 0).toLocaleString()}`}
+        subTitle={`MXN: ${(metrics.totalRevenueMXN || 0).toLocaleString()}`}
         icon={<DollarSign className="w-6 h-6 text-green-400" />}
         gradient="from-green-400 to-emerald-600"
         delay={0.1}
       />
       <Card
         title="有效订单总数"
-        value={metrics.countValid}
+        value={(metrics.totalOrders || 0).toLocaleString()}
         icon={<Percent className="w-6 h-6 text-blue-400" />}
         gradient="from-blue-400 to-indigo-600"
         delay={0.2}
       />
       <Card
         title="退货总损失 (USD)"
-        value={`-$${metrics.totalRefundedLossUSD.toLocaleString()}`}
-        subTitle={`共 ${metrics.countRefunded} 笔退款单`}
+        value={`-$${(metrics.refundLossUSD || 0).toLocaleString()}`}
+        subTitle={`共 ${metrics.refundCount || 0} 笔退款单`}
         icon={<AlertOctagon className="w-6 h-6 text-orange-400" />}
         gradient="from-orange-400 to-red-500"
         delay={0.3}
       />
       <Card
         title="取消总损失 (USD)"
-        value={`-$${metrics.totalCanceledLossUSD.toLocaleString()}`}
-        subTitle={`共 ${metrics.countCanceled} 笔取消单`}
+        value={`-$${(metrics.cancelLossUSD || 0).toLocaleString()}`}
+        subTitle={`共 ${metrics.cancelCount || 0} 笔取消单`}
         icon={<XCircle className="w-6 h-6 text-red-500" />}
         gradient="from-red-500 to-rose-700"
         delay={0.4}
