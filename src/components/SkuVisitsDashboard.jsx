@@ -31,12 +31,12 @@ export const SkuVisitsDashboard = () => {
         if (!hMap[v.visit_date]) hMap[v.visit_date] = { skuData: [] };
         hMap[v.visit_date].skuData.push({
           sku: v.sku,
-          listingTitle: v.listing_title,
-          state: v.state,
-          uniqueVisits: v.visits,
-          positiveReviews: v.positive_reviews,
-          negativeReviews: v.negative_reviews,
-          quality: v.quality
+          listingTitle: v.listing_title || '',
+          state: v.state || '',
+          uniqueVisits: v.visits || 0,
+          positiveReviews: v.positive_reviews || 0,
+          negativeReviews: v.negative_reviews || 0,
+          quality: v.quality || ''
         });
       });
       setHistory(hMap);
@@ -78,8 +78,8 @@ export const SkuVisitsDashboard = () => {
         const processed = processSkuVisitsData(rawRows);
         const skuData = processed.skuData || [];
         
-        // Save to Supabase
-        const payload = skuData.map(v => ({
+        // Save to Supabase - try full payload first, fallback to core fields only
+        const fullPayload = skuData.map(v => ({
           sku: v.sku,
           visit_date: importDate,
           visits: v.uniqueVisits,
@@ -90,9 +90,23 @@ export const SkuVisitsDashboard = () => {
           quality: v.quality
         }));
 
-        const { error: saveError } = await supabase
+        let saveError = null;
+        const { error: fullError } = await supabase
           .from('sku_visits')
-          .upsert(payload, { onConflict: 'sku,visit_date' });
+          .upsert(fullPayload, { onConflict: 'sku,visit_date' });
+
+        if (fullError) {
+          // Fallback: table might be missing extra columns, use core fields only
+          const corePayload = skuData.map(v => ({
+            sku: v.sku,
+            visit_date: importDate,
+            visits: v.uniqueVisits
+          }));
+          const { error: coreError } = await supabase
+            .from('sku_visits')
+            .upsert(corePayload, { onConflict: 'sku,visit_date' });
+          saveError = coreError;
+        }
 
         if (saveError) throw saveError;
         
