@@ -76,9 +76,10 @@ export const SkuVisitsDashboard = () => {
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
         const rawRows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
         const processed = processSkuVisitsData(rawRows);
+        const skuData = processed.skuData || [];
         
         // Save to Supabase
-        const payload = processed.map(v => ({
+        const payload = skuData.map(v => ({
           sku: v.sku,
           visit_date: importDate,
           visits: v.uniqueVisits,
