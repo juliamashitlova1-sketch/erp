@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS public.mercado_libre_data (
 -- 3. SKU Visits Table
 CREATE TABLE IF NOT EXISTS public.sku_visits (
     id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-    sku TEXT REFERENCES public.skus(id) ON DELETE CASCADE,
+    sku TEXT NOT NULL,
     visit_date DATE NOT NULL,
     visits INTEGER DEFAULT 0,
     created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -34,12 +34,23 @@ CREATE TABLE IF NOT EXISTS public.sku_visits (
 -- 4. SKU Ads Table
 CREATE TABLE IF NOT EXISTS public.sku_ads (
     id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-    sku TEXT REFERENCES public.skus(id) ON DELETE CASCADE,
+    sku TEXT NOT NULL,
     ad_date DATE NOT NULL,
     ad_orders INTEGER DEFAULT 0,
     spend NUMERIC DEFAULT 0,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(sku, ad_date)
+);
+
+-- 5. Operations Log Table
+CREATE TABLE IF NOT EXISTS public.operations (
+    id BIGINT PRIMARY KEY,
+    date DATE NOT NULL,
+    sku TEXT NOT NULL,
+    category TEXT NOT NULL,
+    action TEXT NOT NULL,
+    timestamp TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- 5. Enable RLS (Row Level Security) - Optional: Disable for development simplicity

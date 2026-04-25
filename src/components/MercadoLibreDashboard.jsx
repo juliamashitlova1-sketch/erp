@@ -2,27 +2,108 @@ import React, { useState, useEffect } from 'react';
 import { FileUpload } from './FileUpload';
 import { MetricsGrid } from './MetricsGrid';
 import { DataTable } from './DataTable';
-import { Database, Download } from 'lucide-react';
+import { Database, Download, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { supabase } from '../lib/supabase';
 
 export const MercadoLibreDashboard = () => {
-  const [data, setData] = useState(() => {
-    // Attempt to load from localStorage on initial render
-    const saved = localStorage.getItem('milyfly_mercado_libre_data');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { return null; }
-    }
-    return null;
-  });
+  const [data, setData] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const handleDataProcessed = (processedData) => {
-    setData(processedData);
-    localStorage.setItem('milyfly_mercado_libre_data', JSON.stringify(processedData));
+  useEffect(() => {
+    fetchCloudData();
+  }, []);
+
+  const fetchCloudData = async () => {
+    setIsLoading(true);
+    try {
+      const { data: sales, error } = await supabase
+        .from('mercado_libre_data')
+        .select('*')
+        .order('order_date', { ascending: false });
+
+      if (error) throw error;
+      if (sales && sales.length > 0) {
+        // Reconstruct the data structure expected by the components
+        const processed = reconstructDashboardData(sales);
+        setData(processed);
+      }
+    } catch (err) {
+      console.error('Error fetching dashboard data:', err);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const clearData = () => {
-    setData(null);
-    localStorage.removeItem('milyfly_mercado_libre_data');
+  const reconstructDashboardData = (sales) => {
+    const validSales = sales.filter(s => s.status === 'Paid').map(mapToUi);
+    const refunds = sales.filter(s => s.status?.includes('Refunded') || s.status?.includes('Return')).map(mapToUi);
+    const cancellations = sales.filter(s => s.status?.includes('Cancel')).map(mapToUi);
+
+    const totalSold = validSales.reduce((acc, curr) => acc + (curr._price || 0) * (curr._units || 1), 0);
+    const refundLoss = refunds.reduce((acc, curr) => acc + (curr._price || 0) * (curr._units || 1), 0);
+    const cancelLoss = cancellations.reduce((acc, curr) => acc + (curr._price || 0) * (curr._units || 1), 0);
+
+    return {
+      metrics: {
+        totalRevenueUSD: totalSold,
+        totalRevenueMXN: totalSold * 17.5, // Generic rate if not stored
+        totalOrders: validSales.length,
+        refundLossUSD: refundLoss,
+        cancelLossUSD: cancelLoss,
+        refundCount: refunds.length,
+        cancelCount: cancellations.length
+      },
+      validSales,
+      refunds,
+      cancellations
+    };
+  };
+
+  const mapToUi = (s) => ({
+    id: s.id,
+    _sku: s.sku,
+    status: s.status,
+    _units: s.quantity,
+    _price: s.sale_price,
+    currency: s.currency,
+    _full_date: s.order_date
+  });
+
+  const handleDataProcessed = async (processedData) => {
+    setData(processedData);
+    // Sync to Supabase
+    try {
+      const payload = processedData.validSales.concat(processedData.refunds, processedData.cancellations).map(o => ({
+        id: o.id,
+        sku: o._sku,
+        status: o.status,
+        quantity: o._units,
+        sale_price: o._price,
+        currency: o.currency || 'USD',
+        order_date: o._full_date
+      }));
+
+      const { error } = await supabase
+        .from('mercado_libre_data')
+        .upsert(payload, { onConflict: 'id' });
+      
+      if (error) throw error;
+    } catch (err) {
+      console.error('Sync to cloud failed:', err);
+    }
+  };
+
+  const clearData = async () => {
+    if (window.confirm('确定要清空云端所有订单吗？此操作无法撤销。')) {
+      try {
+        const { error } = await supabase.from('mercado_libre_data').delete().neq('id', 0); // Delete all
+        if (error) throw error;
+        setData(null);
+      } catch (err) {
+        alert('清空失败: ' + err.message);
+      }
+    }
   };
 
   return (

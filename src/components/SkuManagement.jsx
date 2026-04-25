@@ -1,79 +1,117 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Edit2, Trash2, X, Save, Image as ImageIcon, ChevronDown, ChevronUp, TrendingUp, AlertTriangle, Activity, Eye } from 'lucide-react';
+import { Plus, Edit2, Trash2, X, Save, Image as ImageIcon, ChevronDown, ChevronUp, TrendingUp, AlertTriangle, Activity, Eye, Loader2 } from 'lucide-react';
+import { supabase } from '../lib/supabase';
 
 export const SkuManagement = () => {
-  const defaultSkus = [
-    { sku: 'A10', productName: '黑色单把手水龙头', imageUrl: '', costRMB: 22, priceMXN: 244.72, inventory: 4, listedDate: '2026-04-23' },
-    { sku: 'A09', productName: '银色双把手水龙头', imageUrl: '', costRMB: 24.25, priceMXN: 203.06, inventory: 59, listedDate: '2026-04-23' },
-    { sku: 'A13', productName: '115en1螺丝刀套装', imageUrl: '', costRMB: 10.2, priceMXN: 92, inventory: 1, listedDate: '2026-04-23' },
-    { sku: 'A16', productName: '马桶配件', imageUrl: '', costRMB: 10, priceMXN: 260.73, inventory: 12, listedDate: '2026-04-23' },
-    { sku: 'A07', productName: '黑色三页风扇', imageUrl: '', costRMB: 155, priceMXN: 1278.22, inventory: 87, listedDate: '2026-04-23' },
-    { sku: 'A14', productName: '46en1螺丝刀套装', imageUrl: '', costRMB: 41, priceMXN: 223.13, inventory: 44, listedDate: '2026-04-23' },
-    { sku: 'A03', productName: '电视机LED灯带', imageUrl: '', costRMB: 77, priceMXN: 446.6, inventory: 32, listedDate: '2026-04-23' },
-    { sku: 'A08', productName: 'RGB风扇灯', imageUrl: '', costRMB: 175, priceMXN: 1191, inventory: 106, listedDate: '2026-04-23' },
-    { sku: 'A12', productName: '10件套绿色螺丝刀套装', imageUrl: '', costRMB: 21, priceMXN: 167.2, inventory: 66, listedDate: '2026-04-23' },
-    { sku: 'A02', productName: '腿部按摩器', imageUrl: '', costRMB: 38.2, priceMXN: 380.6, inventory: 89, listedDate: '2026-04-19' },
-    { sku: 'A11', productName: '绿色工具包', imageUrl: '', costRMB: 8.81, priceMXN: 160.98, inventory: 114, listedDate: '2026-04-19' },
-    { sku: 'A05', productName: 'RGB麦克风', imageUrl: '', costRMB: 55, priceMXN: 488.91, inventory: 105, listedDate: '2026-04-23' }
-  ];
+  const [skus, setSkus] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const [skus, setSkus] = useState(() => {
-    const saved = localStorage.getItem('milyfly_skus');
-    if (saved) {
-      try { 
-        const parsed = JSON.parse(saved); 
-        if (parsed && parsed.length > 0) return parsed;
-      } catch (e) { return defaultSkus; }
+  useEffect(() => {
+    fetchSkus();
+  }, []);
+
+  const fetchSkus = async () => {
+    setIsLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('skus')
+        .select('*')
+        .order('id', { ascending: true });
+      
+      if (error) throw error;
+      
+      // Map back to the UI format (sku -> sku, name -> productName)
+      setSkus(data.map(s => ({
+        sku: s.id,
+        productName: s.name,
+        imageUrl: s.image_url,
+        inventory: s.listed_inventory,
+        replenishInventory: s.replenish_inventory,
+        costRMB: 0, // Not in DB yet, keeping defaults for now
+        priceMXN: 0,
+        listedDate: s.created_at?.split('T')[0] || ''
+      })));
+    } catch (err) {
+      console.error('Error fetching SKUs:', err);
+    } finally {
+      setIsLoading(false);
     }
-    return defaultSkus;
-  });
+  };
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingIndex, setEditingIndex] = useState(null);
   const [expandedIndex, setExpandedIndex] = useState(null); // Tracks the currently expanded SKU row
   
   // Load Mercado Libre Data for Analytics
-  const [mlData, setMlData] = useState(() => {
-    const saved = localStorage.getItem('milyfly_mercado_libre_data');
-    if (saved) {
-      try { return JSON.parse(saved); } catch(e) {}
-    }
-    return null;
-  });
+  const [mlData, setMlData] = useState({ validSales: [] });
+  const [opsData, setOpsData] = useState([]);
+  const [visitsHistory, setVisitsHistory] = useState({});
+  const [adsHistory, setAdsHistory] = useState({});
+  const [isLoadingAux, setIsLoadingAux] = useState(true);
 
-  // Load Operations Data for SKU logs
-  const [opsData, setOpsData] = useState(() => {
-    const saved = localStorage.getItem('milyfly_operations');
-    if (saved) {
-      try { return JSON.parse(saved); } catch(e) {}
-    }
-    return [];
-  });
+  useEffect(() => {
+    fetchAuxiliaryData();
+  }, []);
 
-  // Load SKU Visits History Data
-  const [visitsHistory, setVisitsHistory] = useState(() => {
-    const saved = localStorage.getItem('milyfly_sku_visits_history');
-    if (saved) {
-      try { return JSON.parse(saved); } catch(e) {}
+  const fetchAuxiliaryData = async () => {
+    setIsLoadingAux(true);
+    try {
+      // 1. Fetch Orders
+      const { data: sales, error: salesError } = await supabase
+        .from('mercado_libre_data')
+        .select('*');
+      if (salesError) throw salesError;
+      setMlData({ 
+        validSales: sales.map(s => ({
+          id: s.id,
+          _sku: s.sku,
+          status: s.status,
+          _units: s.quantity,
+          _price: s.sale_price,
+          currency: s.currency,
+          _full_date: s.order_date
+        }))
+      });
+
+      // 2. Fetch Visits
+      const { data: visits, error: visitError } = await supabase
+        .from('sku_visits')
+        .select('*');
+      if (visitError) throw visitError;
+      
+      const vMap = {};
+      visits.forEach(v => {
+        if (!vMap[v.visit_date]) vMap[v.visit_date] = { skuData: [] };
+        vMap[v.visit_date].skuData.push({ sku: v.sku, visits: v.visits });
+      });
+      setVisitsHistory(vMap);
+
+      // 3. Fetch Ads
+      const { data: ads, error: adsError } = await supabase
+        .from('sku_ads')
+        .select('*');
+      if (adsError) throw adsError;
+
+      const aMap = {};
+      ads.forEach(a => {
+        if (!aMap[a.ad_date]) aMap[a.ad_date] = {};
+        aMap[a.ad_date][a.sku] = { ad_orders: a.ad_orders, spend: a.spend };
+      });
+      setAdsHistory(aMap);
+
+    } catch (err) {
+      console.error('Error fetching aux data:', err);
+    } finally {
+      setIsLoadingAux(false);
     }
-    return {};
-  });
+  };
 
   const getSkuVisitForDate = (skuCode, dateKey) => {
     const snapshot = visitsHistory?.[dateKey];
     if (!snapshot?.skuData) return null;
     return snapshot.skuData.find(v => v.sku === skuCode) || null;
   };
-
-  // Load SKU Ads History Data
-  const [adsHistory, setAdsHistory] = useState(() => {
-    const saved = localStorage.getItem('milyfly_sku_ads_data');
-    if (saved) {
-      try { return JSON.parse(saved); } catch(e) {}
-    }
-    return {};
-  });
 
   const getSkuAdsForDate = (skuCode, dateKey) => {
     return adsHistory?.[dateKey]?.[skuCode] || null;
@@ -187,22 +225,55 @@ export const SkuManagement = () => {
     setFormData(initialFormState);
   };
 
-  const saveSku = (e) => {
-    e.preventDefault();
-    if (editingIndex !== null) {
-      const newSkus = [...skus];
-      newSkus[editingIndex] = formData;
-      setSkus(newSkus);
-    } else {
-      setSkus([formData, ...skus]);
+  const handleSaveSku = async (skuData) => {
+    try {
+      // Prepare data for Supabase
+      const payload = {
+        id: skuData.sku,
+        name: skuData.productName,
+        image_url: skuData.imageUrl,
+        listed_inventory: parseInt(skuData.inventory || 0, 10),
+        replenish_inventory: parseInt(skuData.replenishInventory || 0, 10),
+        updated_at: new Date().toISOString()
+      };
+
+      const { error } = await supabase
+        .from('skus')
+        .upsert(payload, { onConflict: 'id' });
+
+      if (error) throw error;
+
+      // Update local state
+      if (editingIndex !== null) {
+        const newSkus = [...skus];
+        newSkus[editingIndex] = skuData;
+        setSkus(newSkus);
+      } else {
+        setSkus([...skus, { ...skuData, listedDate: new Date().toISOString().split('T')[0] }]);
+      }
+      setIsModalOpen(false);
+      setEditingIndex(null);
+    } catch (err) {
+      alert('保存失败: ' + err.message);
     }
-    closeForm();
   };
 
-  const deleteSku = (index) => {
+  const handleDeleteSku = async (index) => {
     if (window.confirm('确定要删除这个 SKU 吗？')) {
-      const newSkus = skus.filter((_, i) => i !== index);
-      setSkus(newSkus);
+      const skuToDelete = skus[index];
+      try {
+        const { error } = await supabase
+          .from('skus')
+          .delete()
+          .eq('id', skuToDelete.sku);
+
+        if (error) throw error;
+
+        const newSkus = skus.filter((_, i) => i !== index);
+        setSkus(newSkus);
+      } catch (err) {
+        alert('删除失败: ' + err.message);
+      }
     }
   };
 

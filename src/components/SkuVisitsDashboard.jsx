@@ -1,39 +1,57 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { motion, AnimatePresence } from 'framer-motion';
-import { UploadCloud, FileType, Eye, Trash2, Calendar } from 'lucide-react';
-import { processSkuVisitsData, saveVisitSnapshot, loadVisitHistory } from '../utils/visitEngine';
+import { UploadCloud, FileType, Eye, Trash2, Calendar, Loader2 } from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { processSkuVisitsData } from '../utils/visitEngine';
 
 export const SkuVisitsDashboard = () => {
-  const [history, setHistory] = useState(() => loadVisitHistory());
+  const [history, setHistory] = useState({});
+  const [isLoading, setIsLoading] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState('');
   const [importDate, setImportDate] = useState(new Date().toISOString().split('T')[0]);
+
+  useEffect(() => {
+    fetchHistory();
+  }, []);
+
+  const fetchHistory = async () => {
+    setIsLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('sku_visits')
+        .select('*')
+        .order('visit_date', { ascending: false });
+      
+      if (error) throw error;
+      
+      const hMap = {};
+      data.forEach(v => {
+        if (!hMap[v.visit_date]) hMap[v.visit_date] = { skuData: [] };
+        hMap[v.visit_date].skuData.push({
+          sku: v.sku,
+          listingTitle: v.listing_title,
+          state: v.state,
+          uniqueVisits: v.visits,
+          positiveReviews: v.positive_reviews,
+          negativeReviews: v.negative_reviews,
+          quality: v.quality
+        });
+      });
+      setHistory(hMap);
+    } catch (err) {
+      console.error('Error fetching visits:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const handleDrag = (e) => {
     e.preventDefault();
     e.stopPropagation();
     if (e.type === 'dragenter' || e.type === 'dragover') setIsDragging(true);
     else if (e.type === 'dragleave') setIsDragging(false);
-  };
-
-  const processFile = (file) => {
-    setError('');
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const arrBuf = new Uint8Array(e.target.result);
-        const workbook = XLSX.read(arrBuf, { type: 'array' });
-        const sheet = workbook.Sheets[workbook.SheetNames[0]];
-        const rawRows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-        const processed = processSkuVisitsData(rawRows);
-        const updated = saveVisitSnapshot(importDate, processed);
-        setHistory({ ...updated });
-      } catch (err) {
-        setError(err.message || '解析文件时发生错误');
-      }
-    };
-    reader.readAsArrayBuffer(file);
   };
 
   const handleDrop = (e) => {
@@ -48,11 +66,57 @@ export const SkuVisitsDashboard = () => {
     if (e.target.files?.[0]) processFile(e.target.files[0]);
   };
 
-  const deleteSnapshot = (dateKey) => {
-    const updated = { ...history };
-    delete updated[dateKey];
-    localStorage.setItem('milyfly_sku_visits_history', JSON.stringify(updated));
-    setHistory(updated);
+  const processFile = (file) => {
+    setError('');
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      try {
+        const arrBuf = new Uint8Array(e.target.result);
+        const workbook = XLSX.read(arrBuf, { type: 'array' });
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        const rawRows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+        const processed = processSkuVisitsData(rawRows);
+        
+        // Save to Supabase
+        const payload = processed.map(v => ({
+          sku: v.sku,
+          visit_date: importDate,
+          visits: v.uniqueVisits,
+          listing_title: v.listingTitle,
+          state: v.state,
+          positive_reviews: v.positiveReviews,
+          negative_reviews: v.negativeReviews,
+          quality: v.quality
+        }));
+
+        const { error: saveError } = await supabase
+          .from('sku_visits')
+          .upsert(payload, { onConflict: 'sku,visit_date' });
+
+        if (saveError) throw saveError;
+        
+        fetchHistory(); // Refresh
+      } catch (err) {
+        setError(err.message || '解析或上传文件时发生错误');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  };
+
+  const deleteSnapshot = async (dateKey) => {
+    if (window.confirm(`确定要删除 ${dateKey} 的所有数据吗？`)) {
+      try {
+        const { error } = await supabase
+          .from('sku_visits')
+          .delete()
+          .eq('visit_date', dateKey);
+        
+        if (error) throw error;
+        fetchHistory();
+      } catch (err) {
+        alert('删除失败: ' + err.message);
+      }
+    }
   };
 
   const sortedDates = Object.keys(history).sort().reverse();

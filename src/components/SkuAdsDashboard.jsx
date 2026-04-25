@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Calendar, TrendingUp, Target, Save, DollarSign, Activity, Percent, Box, Check } from 'lucide-react';
+import { Calendar, TrendingUp, Target, Save, DollarSign, Activity, Percent, Box, Check, Loader2 } from 'lucide-react';
+import { supabase } from '../lib/supabase';
 
 export const SkuAdsDashboard = () => {
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
@@ -9,38 +10,74 @@ export const SkuAdsDashboard = () => {
   // Data State
   const [skus, setSkus] = useState([]);
   const [mlData, setMlData] = useState({ validSales: [] });
-  const [adsData, setAdsData] = useState(() => {
-    const saved = localStorage.getItem('milyfly_sku_ads_data');
-    if (saved) {
-      try { return JSON.parse(saved); } catch(e) {}
-    }
-    return {};
-  });
-
+  const [adsData, setAdsData] = useState({});
+  const [isLoading, setIsLoading] = useState(true);
   const [toast, setToast] = useState(null);
 
-  // Load dependency data
   useEffect(() => {
-    try {
-      const savedSkus = JSON.parse(localStorage.getItem('milyfly_skus')) || [];
-      setSkus(savedSkus);
-      if (savedSkus.length > 0) setExpandedSku(savedSkus[0].sku);
-      const savedMl = JSON.parse(localStorage.getItem('milyfly_mercado_libre_data'));
-      if (savedMl && savedMl.validSales) setMlData(savedMl);
-    } catch(e) {}
+    fetchInitialData();
   }, []);
 
-  // Handle saving ads data
-  const saveAdsEntry = (skuCode, data) => {
-    const updated = { ...adsData };
-    if (!updated[selectedDate]) updated[selectedDate] = {};
-    updated[selectedDate][skuCode] = { ...data };
-    
-    localStorage.setItem('milyfly_sku_ads_data', JSON.stringify(updated));
-    setAdsData(updated);
-    
-    setToast('数据已保存');
-    setTimeout(() => setToast(null), 2000);
+  const fetchInitialData = async () => {
+    setIsLoading(true);
+    try {
+      // 1. Fetch SKUs
+      const { data: skuList } = await supabase.from('skus').select('*').order('id');
+      const mappedSkus = (skuList || []).map(s => ({ sku: s.id, productName: s.name }));
+      setSkus(mappedSkus);
+      if (mappedSkus.length > 0) setExpandedSku(mappedSkus[0].sku);
+
+      // 2. Fetch Orders
+      const { data: sales } = await supabase.from('mercado_libre_data').select('*');
+      setMlData({ validSales: (sales || []).map(s => ({
+          id: s.id,
+          _sku: s.sku,
+          status: s.status,
+          _units: s.quantity,
+          _price: s.sale_price,
+          _totalUSD: s.sale_price * s.quantity // Assuming sale_price is unit price
+        }))
+      });
+
+      // 3. Fetch Ads
+      const { data: ads } = await supabase.from('sku_ads').select('*');
+      const aMap = {};
+      (ads || []).forEach(a => {
+        if (!aMap[a.ad_date]) aMap[a.ad_date] = {};
+        aMap[a.ad_date][a.sku] = { ad_orders: a.ad_orders, spend: a.spend };
+      });
+      setAdsData(aMap);
+
+    } catch (err) {
+      console.error('Error fetching ads dashboard data:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const saveAdsEntry = async (skuCode, data) => {
+    try {
+      const { error } = await supabase
+        .from('sku_ads')
+        .upsert({
+          sku: skuCode,
+          ad_date: selectedDate,
+          ad_orders: parseInt(data.ad_orders || 0),
+          spend: parseFloat(data.spend || 0)
+        }, { onConflict: 'sku,ad_date' });
+
+      if (error) throw error;
+
+      const updated = { ...adsData };
+      if (!updated[selectedDate]) updated[selectedDate] = {};
+      updated[selectedDate][skuCode] = { ...data };
+      setAdsData(updated);
+      
+      setToast('数据已保存云端');
+      setTimeout(() => setToast(null), 2000);
+    } catch (err) {
+      alert('保存失败: ' + err.message);
+    }
   };
 
   // Pre-calculate daily sales & avg daily sales from ML data to feed auto-calculations

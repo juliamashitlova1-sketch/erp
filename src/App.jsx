@@ -7,6 +7,7 @@ import { PricingCalculator } from './components/PricingCalculator';
 import { DataSourceGuide } from './components/DataSourceGuide';
 import { SkuVisitsDashboard } from './components/SkuVisitsDashboard';
 import { SkuAdsDashboard } from './components/SkuAdsDashboard';
+import { CloudMigration } from './components/CloudMigration';
 import { motion, AnimatePresence } from 'framer-motion';
 
 function App() {
@@ -27,6 +28,8 @@ function App() {
         return <OperationsLog />;
       case 'pricing':
         return <PricingCalculator />;
+      case 'cloud_sync':
+        return <CloudMigration />;
       case 'datasources':
         return <DataSourceGuide />;
       case 'analytics':

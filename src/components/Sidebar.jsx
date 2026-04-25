@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { LayoutDashboard, Settings, ShoppingBag, BarChart3, Database, Calculator, Activity, Link } from 'lucide-react';
+import { LayoutDashboard, Settings, ShoppingBag, BarChart3, Database, Calculator, Activity, Link, CloudUpload } from 'lucide-react';
 
 export const Sidebar = ({ activeTab, setActiveTab }) => {
   const menuItems = [
@@ -19,6 +19,7 @@ export const Sidebar = ({ activeTab, setActiveTab }) => {
     { id: 'analytics', label: '销售分析', icon: <BarChart3 className="w-5 h-5" /> },
     { id: 'pricing', label: '核价计算', icon: <Calculator className="w-5 h-5" /> },
     { id: 'settings', label: '系统设置', icon: <Settings className="w-5 h-5" /> },
+    { id: 'cloud_sync', label: '数据云同步', icon: <CloudUpload className="w-5 h-5" /> },
     { id: 'datasources', label: '数据来源', icon: <Link className="w-5 h-5" /> },
   ];
 
