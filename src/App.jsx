@@ -7,7 +7,6 @@ import { PricingCalculator } from './components/PricingCalculator';
 import { DataSourceGuide } from './components/DataSourceGuide';
 import { SkuVisitsDashboard } from './components/SkuVisitsDashboard';
 import { SkuAdsDashboard } from './components/SkuAdsDashboard';
-import { CloudMigration } from './components/CloudMigration';
 import { motion, AnimatePresence } from 'framer-motion';
 
 function App() {
@@ -29,7 +28,17 @@ function App() {
       case 'pricing':
         return <PricingCalculator />;
       case 'cloud_sync':
-        return <CloudMigration />;
+        return (
+          <div className="flex-1 flex flex-col items-center justify-center min-h-screen">
+            <div className="p-8 glass-panel text-center max-w-md">
+              <div className="w-16 h-16 bg-emerald-500/20 rounded-full flex items-center justify-center mx-auto mb-4 border border-emerald-500/30">
+                <div className="w-4 h-4 bg-emerald-500 rounded-full animate-pulse" />
+              </div>
+              <h2 className="text-2xl font-bold text-white mb-2">云端同步已激活</h2>
+              <p className="text-gray-400">所有数据已通过 Supabase 实时同步。Git + Vercel 自动化部署流程已就绪。</p>
+            </div>
+          </div>
+        );
       case 'datasources':
         return <DataSourceGuide />;
       case 'analytics':

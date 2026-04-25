@@ -22,31 +22,35 @@ export const SkuAdsDashboard = () => {
     setIsLoading(true);
     try {
       // 1. Fetch SKUs
-      const { data: skuList } = await supabase.from('skus').select('*').order('id');
-      const mappedSkus = (skuList || []).map(s => ({ sku: s.id, productName: s.name }));
+      const { data: skusData, error: skusError } = await supabase.from('skus').select('*');
+      if (skusError) throw skusError;
+      const mappedSkus = (skusData || []).map(s => ({ 
+        sku: s.sku, 
+        productName: s.product_name, 
+        imageUrl: s.image_url, 
+        priceMXN: s.price_mxn, 
+        inventory: s.inventory, 
+        replenishInventory: s.replenish_inventory 
+      }));
       setSkus(mappedSkus);
       if (mappedSkus.length > 0) setExpandedSku(mappedSkus[0].sku);
 
       // 2. Fetch Orders
-      const { data: sales } = await supabase.from('mercado_libre_data').select('*');
-      setMlData({ validSales: (sales || []).map(s => ({
-          id: s.id,
-          _sku: s.sku,
-          status: s.status,
-          _units: s.quantity,
-          _price: s.sale_price,
-          _totalUSD: s.sale_price * s.quantity // Assuming sale_price is unit price
-        }))
+      const { data: sales, error: salesError } = await supabase.from('sales_data').select('*');
+      if (salesError) throw salesError;
+      setMlData({
+        validSales: sales.filter(s => s.type === 'valid').map(s => ({ ...s.raw_data, _sku: s.sku, _date: s.date, _units: s.units, _totalUSD: s.loss_usd /* placeholder */ }))
       });
 
       // 3. Fetch Ads
-      const { data: ads } = await supabase.from('sku_ads').select('*');
-      const aMap = {};
-      (ads || []).forEach(a => {
-        if (!aMap[a.ad_date]) aMap[a.ad_date] = {};
-        aMap[a.ad_date][a.sku] = { ad_orders: a.ad_orders, spend: a.spend };
+      const { data: ads, error: adsError } = await supabase.from('sku_ads').select('*');
+      if (adsError) throw adsError;
+      const adsObj = {};
+      ads.forEach(a => {
+        if (!adsObj[a.date]) adsObj[a.date] = {};
+        adsObj[a.date][a.sku] = { adOrders: a.ad_orders, adSpend: a.ad_spend };
       });
-      setAdsData(aMap);
+      setAdsData(adsObj);
 
     } catch (err) {
       console.error('Error fetching ads dashboard data:', err);
@@ -57,22 +61,20 @@ export const SkuAdsDashboard = () => {
 
   const saveAdsEntry = async (skuCode, data) => {
     try {
+      const payload = {
+        sku: skuCode,
+        date: selectedDate,
+        ad_orders: parseInt(data.adOrders, 10) || 0,
+        ad_spend: parseFloat(data.adSpend) || 0
+      };
+
       const { error } = await supabase
         .from('sku_ads')
-        .upsert({
-          sku: skuCode,
-          ad_date: selectedDate,
-          ad_orders: parseInt(data.ad_orders || 0),
-          spend: parseFloat(data.spend || 0)
-        }, { onConflict: 'sku,ad_date' });
+        .upsert(payload, { onConflict: 'sku,date' });
 
       if (error) throw error;
-
-      const updated = { ...adsData };
-      if (!updated[selectedDate]) updated[selectedDate] = {};
-      updated[selectedDate][skuCode] = { ...data };
-      setAdsData(updated);
       
+      await fetchInitialData();
       setToast('数据已保存云端');
       setTimeout(() => setToast(null), 2000);
     } catch (err) {

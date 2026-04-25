@@ -4,7 +4,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
 if (!supabaseUrl || !supabaseAnonKey) {
-  console.error('Supabase URL or Anon Key is missing. Please check your .env file.');
+  console.warn('Supabase credentials missing. Checklist: .env file created? Variables named correctly?');
 }
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);

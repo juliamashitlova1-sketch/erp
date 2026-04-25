@@ -2,8 +2,8 @@ import React, { useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { motion, AnimatePresence } from 'framer-motion';
 import { UploadCloud, FileType, Eye, Trash2, Calendar, Loader2 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
 import { processSkuVisitsData } from '../utils/visitEngine';
+import { supabase } from '../lib/supabase';
 
 export const SkuVisitsDashboard = () => {
   const [history, setHistory] = useState({});
@@ -19,27 +19,27 @@ export const SkuVisitsDashboard = () => {
   const fetchHistory = async () => {
     setIsLoading(true);
     try {
-      const { data, error } = await supabase
+      const { data, error: fetchError } = await supabase
         .from('sku_visits')
         .select('*')
-        .order('visit_date', { ascending: false });
+        .order('date', { ascending: false });
       
-      if (error) throw error;
-      
-      const hMap = {};
+      if (fetchError) throw fetchError;
+
+      // Group by date
+      const hData = {};
       data.forEach(v => {
-        if (!hMap[v.visit_date]) hMap[v.visit_date] = { skuData: [] };
-        hMap[v.visit_date].skuData.push({
-          sku: v.sku,
-          listingTitle: v.listing_title || '',
-          state: v.state || '',
-          uniqueVisits: v.visits || 0,
-          positiveReviews: v.positive_reviews || 0,
-          negativeReviews: v.negative_reviews || 0,
-          quality: v.quality || ''
+        if (!hData[v.date]) hData[v.date] = { skuData: [] };
+        hData[v.date].skuData.push({ 
+          sku: v.sku, 
+          uniqueVisits: v.unique_visits,
+          // Placeholder fields since schema only has visits
+          listingTitle: '-',
+          state: 'Unknown',
+          quality: '-'
         });
       });
-      setHistory(hMap);
+      setHistory(hData);
     } catch (err) {
       console.error('Error fetching visits:', err);
     } finally {
@@ -76,41 +76,21 @@ export const SkuVisitsDashboard = () => {
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
         const rawRows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
         const processed = processSkuVisitsData(rawRows);
-        const skuData = processed.skuData || [];
         
-        // Save to Supabase - try full payload first, fallback to core fields only
-        const fullPayload = skuData.map(v => ({
-          sku: v.sku,
-          visit_date: importDate,
-          visits: v.uniqueVisits,
-          listing_title: v.listingTitle,
-          state: v.state,
-          positive_reviews: v.positiveReviews,
-          negative_reviews: v.negativeReviews,
-          quality: v.quality
+        // Prepare for Supabase bulk insert
+        const upsertData = processed.map(item => ({
+          sku: item.sku,
+          date: importDate,
+          unique_visits: item.uniqueVisits
         }));
 
-        let saveError = null;
-        const { error: fullError } = await supabase
+        const { error: upsertError } = await supabase
           .from('sku_visits')
-          .upsert(fullPayload, { onConflict: 'sku,visit_date' });
+          .upsert(upsertData, { onConflict: 'sku,date' });
 
-        if (fullError) {
-          // Fallback: table might be missing extra columns, use core fields only
-          const corePayload = skuData.map(v => ({
-            sku: v.sku,
-            visit_date: importDate,
-            visits: v.uniqueVisits
-          }));
-          const { error: coreError } = await supabase
-            .from('sku_visits')
-            .upsert(corePayload, { onConflict: 'sku,visit_date' });
-          saveError = coreError;
-        }
+        if (upsertError) throw upsertError;
 
-        if (saveError) throw saveError;
-        
-        fetchHistory(); // Refresh
+        await fetchHistory(); // Refresh
       } catch (err) {
         setError(err.message || '解析或上传文件时发生错误');
       }
@@ -121,13 +101,13 @@ export const SkuVisitsDashboard = () => {
   const deleteSnapshot = async (dateKey) => {
     if (window.confirm(`确定要删除 ${dateKey} 的所有数据吗？`)) {
       try {
-        const { error } = await supabase
+        const { error: deleteError } = await supabase
           .from('sku_visits')
           .delete()
-          .eq('visit_date', dateKey);
-        
-        if (error) throw error;
-        fetchHistory();
+          .eq('date', dateKey);
+
+        if (deleteError) throw deleteError;
+        await fetchHistory();
       } catch (err) {
         alert('删除失败: ' + err.message);
       }

@@ -8,32 +8,34 @@ export const SkuManagement = () => {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    fetchSkus();
+    fetchCloudData();
+    fetchAuxiliaryData();
   }, []);
 
-  const fetchSkus = async () => {
+  const fetchCloudData = async () => {
     setIsLoading(true);
     try {
       const { data, error } = await supabase
         .from('skus')
         .select('*')
-        .order('id', { ascending: true });
+        .order('created_at', { ascending: false });
       
       if (error) throw error;
       
-      // Map back to the UI format (sku -> sku, name -> productName)
-      setSkus(data.map(s => ({
-        sku: s.id,
-        productName: s.name,
-        imageUrl: s.image_url,
-        inventory: s.listed_inventory,
-        replenishInventory: s.replenish_inventory,
-        costRMB: 0, // Not in DB yet, keeping defaults for now
-        priceMXN: 0,
-        listedDate: s.created_at?.split('T')[0] || ''
-      })));
+      // Map database fields to form field names if they differ
+      const mappedData = (data || []).map(item => ({
+        ...item,
+        costRMB: item.cost_rmb,
+        priceMXN: item.price_mxn,
+        productName: item.product_name,
+        imageUrl: item.image_url,
+        replenishInventory: item.replenish_inventory,
+        listedDate: item.listed_date
+      }));
+      
+      setSkus(mappedData);
     } catch (err) {
-      console.error('Error fetching SKUs:', err);
+      console.error('Error fetching cloud SKUs:', err);
     } finally {
       setIsLoading(false);
     }
@@ -50,58 +52,48 @@ export const SkuManagement = () => {
   const [adsHistory, setAdsHistory] = useState({});
   const [isLoadingAux, setIsLoadingAux] = useState(true);
 
-  useEffect(() => {
-    fetchAuxiliaryData();
-  }, []);
-
   const fetchAuxiliaryData = async () => {
     setIsLoadingAux(true);
     try {
-      // 1. Fetch Orders
-      const { data: sales, error: salesError } = await supabase
-        .from('mercado_libre_data')
-        .select('*');
+      // 1. Fetch Sales Data
+      const { data: sales, error: salesError } = await supabase.from('sales_data').select('*');
       if (salesError) throw salesError;
-      setMlData({ 
-        validSales: sales.map(s => ({
-          id: s.id,
-          _sku: s.sku,
-          status: s.status,
-          _units: s.quantity,
-          _price: s.sale_price,
-          currency: s.currency,
-          _full_date: s.order_date
-        }))
-      });
+      
+      const formattedMlData = {
+        validSales: sales.filter(s => s.type === 'valid').map(s => ({ ...s.raw_data, _sku: s.sku, _date: s.date, _units: s.units })),
+        cancellations: sales.filter(s => s.type === 'cancel').map(s => ({ ...s.raw_data, _sku: s.sku, _date: s.date, _units: s.units })),
+        refunds: sales.filter(s => s.type === 'refund').map(s => ({ ...s.raw_data, _sku: s.sku, _date: s.date, _units: s.units }))
+      };
+      setMlData(formattedMlData);
 
       // 2. Fetch Visits
-      const { data: visits, error: visitError } = await supabase
-        .from('sku_visits')
-        .select('*');
-      if (visitError) throw visitError;
-      
-      const vMap = {};
+      const { data: visits, error: visitsError } = await supabase.from('sku_visits').select('*');
+      if (visitsError) throw visitsError;
+      // Convert flat array to date-keyed object for component logic
+      const visitsObj = {};
       visits.forEach(v => {
-        if (!vMap[v.visit_date]) vMap[v.visit_date] = { skuData: [] };
-        vMap[v.visit_date].skuData.push({ sku: v.sku, visits: v.visits });
+        if (!visitsObj[v.date]) visitsObj[v.date] = { skuData: [] };
+        visitsObj[v.date].skuData.push({ sku: v.sku, uniqueVisits: v.unique_visits });
       });
-      setVisitsHistory(vMap);
+      setVisitsHistory(visitsObj);
 
       // 3. Fetch Ads
-      const { data: ads, error: adsError } = await supabase
-        .from('sku_ads')
-        .select('*');
+      const { data: ads, error: adsError } = await supabase.from('sku_ads').select('*');
       if (adsError) throw adsError;
-
-      const aMap = {};
+      const adsObj = {};
       ads.forEach(a => {
-        if (!aMap[a.ad_date]) aMap[a.ad_date] = {};
-        aMap[a.ad_date][a.sku] = { ad_orders: a.ad_orders, spend: a.spend };
+        if (!adsObj[a.date]) adsObj[a.date] = {};
+        adsObj[a.date][a.sku] = { adOrders: a.ad_orders, adSpend: a.ad_spend };
       });
-      setAdsHistory(aMap);
+      setAdsHistory(adsObj);
+
+      // 4. Fetch Operations
+      const { data: ops, error: opsError } = await supabase.from('operations_log').select('*');
+      if (opsError) throw opsError;
+      setOpsData(ops);
 
     } catch (err) {
-      console.error('Error fetching aux data:', err);
+      console.error('Error fetching local aux data:', err);
     } finally {
       setIsLoadingAux(false);
     }
@@ -199,10 +191,6 @@ export const SkuManagement = () => {
   
   const [formData, setFormData] = useState(initialFormState);
 
-  useEffect(() => {
-    localStorage.setItem('milyfly_skus', JSON.stringify(skus));
-  }, [skus]);
-
   const handleInputChange = (e) => {
     const { name, value } = e.target;
     setFormData(prev => ({ ...prev, [name]: value }));
@@ -225,52 +213,45 @@ export const SkuManagement = () => {
     setFormData(initialFormState);
   };
 
-  const handleSaveSku = async (skuData) => {
+  const saveSku = async (e) => {
+    e.preventDefault();
     try {
-      // Prepare data for Supabase
       const payload = {
-        id: skuData.sku,
-        name: skuData.productName,
-        image_url: skuData.imageUrl,
-        listed_inventory: parseInt(skuData.inventory || 0, 10),
-        replenish_inventory: parseInt(skuData.replenishInventory || 0, 10),
-        updated_at: new Date().toISOString()
+        sku: formData.sku,
+        product_name: formData.productName,
+        image_url: formData.imageUrl,
+        cost_rmb: formData.costRMB,
+        price_mxn: formData.priceMXN,
+        inventory: formData.inventory,
+        replenish_inventory: formData.replenishInventory || 0,
+        listed_date: formData.listedDate
       };
 
       const { error } = await supabase
         .from('skus')
-        .upsert(payload, { onConflict: 'id' });
+        .upsert(payload, { onConflict: 'sku' });
 
       if (error) throw error;
-
-      // Update local state
-      if (editingIndex !== null) {
-        const newSkus = [...skus];
-        newSkus[editingIndex] = skuData;
-        setSkus(newSkus);
-      } else {
-        setSkus([...skus, { ...skuData, listedDate: new Date().toISOString().split('T')[0] }]);
-      }
-      setIsModalOpen(false);
-      setEditingIndex(null);
+      
+      await fetchCloudData();
+      closeForm();
     } catch (err) {
       alert('保存失败: ' + err.message);
     }
   };
 
-  const handleDeleteSku = async (index) => {
-    if (window.confirm('确定要删除这个 SKU 吗？')) {
-      const skuToDelete = skus[index];
+  const deleteSku = async (index) => {
+    if (window.confirm('确定要删除这个产品档案吗？相关数据分析可能会受影响。')) {
       try {
+        const skuToDelete = skus[index].sku;
         const { error } = await supabase
           .from('skus')
           .delete()
-          .eq('id', skuToDelete.sku);
+          .eq('sku', skuToDelete);
 
         if (error) throw error;
-
-        const newSkus = skus.filter((_, i) => i !== index);
-        setSkus(newSkus);
+        
+        await fetchCloudData();
       } catch (err) {
         alert('删除失败: ' + err.message);
       }

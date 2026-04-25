@@ -8,21 +8,21 @@ export const OperationsLog = () => {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    fetchOps();
+    fetchCloudOps();
   }, []);
 
-  const fetchOps = async () => {
+  const fetchCloudOps = async () => {
     setIsLoading(true);
     try {
       const { data, error } = await supabase
-        .from('operations')
+        .from('operations_log')
         .select('*')
         .order('date', { ascending: false });
       
       if (error) throw error;
       setOps(data || []);
     } catch (err) {
-      console.error('Error fetching ops:', err);
+      console.error('Error fetching cloud ops:', err);
     } finally {
       setIsLoading(false);
     }
@@ -34,21 +34,20 @@ export const OperationsLog = () => {
 
   const saveOp = async (e) => {
     e.preventDefault();
-    const id = editingId || Date.now();
-    const payload = { ...formData, id };
-
     try {
+      const payload = {
+        ...formData,
+        sku: formData.sku.toUpperCase()
+      };
+      
+      // If editing, payload includes id. Supabase upsert handles both insert and update.
       const { error } = await supabase
-        .from('operations')
-        .upsert(payload, { onConflict: 'id' });
+        .from('operations_log')
+        .upsert(payload);
 
       if (error) throw error;
-
-      if (editingId) {
-        setOps(ops.map(o => o.id === editingId ? payload : o));
-      } else {
-        setOps([payload, ...ops].sort((a, b) => new Date(b.date) - new Date(a.date)));
-      }
+      
+      await fetchCloudOps();
       closeForm();
     } catch (err) {
       alert('保存失败: ' + err.message);
@@ -59,12 +58,12 @@ export const OperationsLog = () => {
     if (window.confirm("确认删除这条行动记录吗？")) {
       try {
         const { error } = await supabase
-          .from('operations')
+          .from('operations_log')
           .delete()
           .eq('id', id);
-        
+
         if (error) throw error;
-        setOps(ops.filter(o => o.id !== id));
+        await fetchCloudOps();
       } catch (err) {
         alert('删除失败: ' + err.message);
       }

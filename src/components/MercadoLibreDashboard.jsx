@@ -17,105 +17,75 @@ export const MercadoLibreDashboard = () => {
   const fetchCloudData = async () => {
     setIsLoading(true);
     try {
-      const { data: sales, error } = await supabase
-        .from('mercado_libre_data')
-        .select('*')
-        .order('order_date', { ascending: false });
-
+      const { data: sales, error } = await supabase.from('sales_data').select('*');
       if (error) throw error;
+      
       if (sales && sales.length > 0) {
-        // Reconstruct the data structure expected by the components
-        const processed = reconstructDashboardData(sales);
-        setData(processed);
+        const valid = sales.filter(s => s.type === 'valid');
+        const cancels = sales.filter(s => s.type === 'cancel');
+        const refunds = sales.filter(s => s.type === 'refund');
+
+        const metrics = {
+          totalRevenueUSD: valid.reduce((acc, curr) => acc + (curr.raw_data?._totalUSD || 0), 0),
+          totalRevenueMXN: valid.reduce((acc, curr) => acc + (curr.amount_local || 0), 0),
+          totalOrders: valid.length,
+          refundLossUSD: refunds.reduce((acc, curr) => acc + (curr.loss_usd || 0), 0),
+          refundCount: refunds.length,
+          cancelLossUSD: cancels.reduce((acc, curr) => acc + (curr.loss_usd || 0), 0),
+          cancelCount: cancels.length
+        };
+
+        const processedData = {
+          validSales: valid.map(s => ({ ...s.raw_data, _sku: s.sku, _date: s.date, _units: s.units })),
+          cancellations: cancels.map(s => ({ ...s.raw_data, _sku: s.sku, _date: s.date, _units: s.units })),
+          refunds: refunds.map(s => ({ ...s.raw_data, _sku: s.sku, _date: s.date, _units: s.units })),
+          metrics
+        };
+        setData(processedData);
       }
     } catch (err) {
-      console.error('Error fetching dashboard data:', err);
+      console.error('Error fetching cloud dashboard data:', err);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const reconstructDashboardData = (sales) => {
-    const validSales = sales.filter(s => s.status === 'Paid').map(mapToUi);
-    const refunds = sales.filter(s => s.status?.includes('Refunded') || s.status?.includes('Return')).map(mapToUi);
-    const cancellations = sales.filter(s => s.status?.includes('Cancel')).map(mapToUi);
-
-    const totalSold = validSales.reduce((acc, curr) => acc + (curr._price || 0) * (curr._units || 1), 0);
-    const refundLoss = refunds.reduce((acc, curr) => acc + (curr._price || 0) * (curr._units || 1), 0);
-    const cancelLoss = cancellations.reduce((acc, curr) => acc + (curr._price || 0) * (curr._units || 1), 0);
-
-    return {
-      metrics: {
-        totalRevenueUSD: totalSold,
-        totalRevenueMXN: totalSold * 17.5, // Generic rate if not stored
-        totalOrders: validSales.length,
-        refundLossUSD: refundLoss,
-        cancelLossUSD: cancelLoss,
-        refundCount: refunds.length,
-        cancelCount: cancellations.length
-      },
-      validSales,
-      refunds,
-      cancellations
-    };
-  };
-
-  const mapToUi = (s) => {
-    const isMxn = s.currency === 'MXN';
-    const rate = isMxn ? 1/17.5 : 1;
-    const price = s.sale_price || 0;
-    const units = s.quantity || 1;
-    const totalUsd = price * units * rate;
-    const isRefundOrCancel = s.status && (s.status.includes('Refunded') || s.status.includes('Return') || s.status.includes('Cancel'));
-    
-    return {
-      id: s.id,
-      _orderId: s.id,
-      _sku: s.sku,
-      status: s.status,
-      Status: s.status || 'Unknown',
-      _units: units,
-      _price: price,
-      currency: s.currency,
-      _full_date: s.order_date,
-      _date: s.order_date ? String(s.order_date).substring(0, 10) : 'N/A',
-      _exactLossUSD: isRefundOrCancel ? totalUsd : 0,
-      _totalUSD: totalUsd
-    };
-  };
-
   const handleDataProcessed = async (processedData) => {
     setData(processedData);
-    // Sync to Supabase
+    setIsLoading(true);
     try {
-      const payload = processedData.validSales.concat(processedData.refunds, processedData.cancellations).map(o => ({
-        id: o.id,
-        sku: o._sku,
-        status: o.status,
-        quantity: o._units,
-        sale_price: o._price,
-        currency: o.currency || 'USD',
-        order_date: o._full_date
-      }));
+      // 1. Prepare bulk insert data
+      const allSales = [
+        ...processedData.validSales.map(s => ({ sku: s._sku, date: s._date, type: 'valid', units: s._units, amount_local: parseFloat(s['Total (Local currency)']) || 0, raw_data: s })),
+        ...processedData.cancellations.map(s => ({ sku: s._sku, date: s._date, type: 'cancel', units: s._units, loss_usd: parseFloat(s._exactLossUSD) || 0, raw_data: s })),
+        ...processedData.refunds.map(s => ({ sku: s._sku, date: s._date, type: 'refund', units: s._units, loss_usd: parseFloat(s._exactLossUSD) || 0, raw_data: s }))
+      ];
 
-      const { error } = await supabase
-        .from('mercado_libre_data')
-        .upsert(payload, { onConflict: 'id' });
-      
+      // 2. Clear old data (optional, but requested by "覆盖" logic)
+      await supabase.from('sales_data').delete().neq('id', '00000000-0000-0000-0000-000000000000'); // Delete all
+
+      // 3. Batch insert (Supabase handles up to a few thousand rows well)
+      const { error } = await supabase.from('sales_data').insert(allSales);
       if (error) throw error;
+
     } catch (err) {
-      console.error('Sync to cloud failed:', err);
+      alert('同步云端并保存失败: ' + err.message);
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const clearData = async () => {
-    if (window.confirm('确定要清空云端所有订单吗？此操作无法撤销。')) {
+    if (window.confirm('确定要清空云端所有订单数据吗？此操作无法撤销。')) {
+      setIsLoading(true);
       try {
-        const { error } = await supabase.from('mercado_libre_data').delete().neq('id', 0); // Delete all
+        const { error } = await supabase.from('sales_data').delete().neq('id', '00000000-0000-0000-0000-000000000000');
         if (error) throw error;
         setData(null);
       } catch (err) {
         alert('清空失败: ' + err.message);
+      } finally {
+        setIsLoading(false);
       }
     }
   };
